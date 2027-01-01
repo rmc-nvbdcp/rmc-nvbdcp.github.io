@@ -815,3 +815,16 @@ body[data-role="ADMIN"]{--accent:#455a64}
   .rmc-acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
   #app .rmc-acts>*{flex:1 1 0;min-width:0;width:auto;min-height:46px;margin:0}
 }
+
+
+@media (max-width:900px){
+  #toast-container{top:calc(env(safe-area-inset-top,0px) + 68px) !important;bottom:auto !important;left:12px !important;right:12px !important;z-index:100000 !important}
+  #toast-container .toast{min-width:0 !important;max-width:none !important}
+  #app #govWrap.report-desktop{display:block !important;overflow-x:auto}
+  #app #govWrap table.gov-t.report-desktop{display:table !important;width:100% !important;min-width:0 !important;font-size:11px}
+  #app #govWrap table.gov-t th,#app #govWrap table.gov-t td{display:table-cell !important;padding:5px 3px !important;min-width:0 !important}
+  button[onclick^="govSetPreset_"]{font-size:14px !important;padding:0 2px !important}
+  table.status-table.pm-table{width:100% !important;min-width:0 !important;table-layout:auto}
+  table.status-table.pm-table th,table.status-table.pm-table td{min-width:0 !important;padding:10px 3px !important;font-size:12.5px}
+  table.status-table.pm-table td:first-child,table.status-table.pm-table th:first-child{width:auto !important;max-width:150px;padding-left:8px !important}
+}

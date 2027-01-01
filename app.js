@@ -114,7 +114,7 @@
   }
   // ---------- "My Working Area" button beside "Generate My Report" in the top bar ----------
   (function () {
-    const WORKER_ROLES = ['ASHA', 'MPHW', 'FW', 'VCT'];
+    const WORKER_ROLES = ['ASHA', 'MPHW', 'VCT'];
     function addMyAreaButton() {
       const gen = document.querySelector('[onclick*="showGenerateMyReport"]');
       const existing = document.getElementById('topMyAreaBtn');
@@ -182,8 +182,8 @@
     FW: [
       { label: 'Dashboard', action: 'loadWorkerDashboard' },
       { label: 'Enter My Report', action: 'showEnterMyReport' },
-      { label: 'Generate My Report', action: 'showGenerateMyReport' },
-      { label: 'My Working Area', action: 'showMyWorkingArea' }
+      { label: 'Premises Survey', action: 'showCommercialPremises' },
+      { label: 'Generate My Report', action: 'showGenerateMyReport' }
     ],
     VCT: [
       { label: 'Dashboard', action: 'loadWorkerDashboard' },
@@ -599,7 +599,9 @@
     if (window.actingFor) return '';
     let cls, icon, text;
     if (result.isFinalLocked) {
-      cls = 'ent-hint-purple'; icon = '🟣'; text = 'Submitted. Nothing more to do for this date.';
+      cls = 'ent-hint-purple'; icon = '🟣'; text = 'Locked. This report cannot be changed.';
+    } else if (result.overallStatus === 'COMPLETE') {
+      cls = 'ent-hint-green'; icon = '🟢'; text = 'Submitted. You can still correct it until it is locked.';
     } else if (result.canFinalSubmit) {
       cls = 'ent-hint-green'; icon = '🟢'; text = 'Ready: tap Final Submission at the bottom.';
     } else {
@@ -671,7 +673,7 @@
     return html;
   }
   // ---------- Top bar: "My Working Area" beside "Generate My Report" ----------
-  const WORKER_ROLES_ = ['ASHA', 'MPHW', 'FW', 'VCT'];
+  const WORKER_ROLES_ = ['ASHA', 'MPHW', 'VCT'];
   let topMyAreaWatcher_ = false;
   function removeTopMyAreaButton_() {
     const old = document.getElementById('topMyAreaBtn');
@@ -780,8 +782,17 @@
       app.innerHTML = html;
       return;
     }
+    if (result.nilReason) {
+      html += '<div class="card"><p style="margin:0; font-weight:700; color:#2e7d32;">Nil: ' + esc_(result.nilReason) + '</p>';
+      if (!result.isFinalLocked) html += '<button type="button" onclick="nilCancel_(\'' + result.date + '\')" style="background:#757575; margin-top:8px; min-height:44px;">Cancel nil report</button>';
+      html += '</div>';
+    } else if (result.canNil) {
+      html += '<div class="card"><div class="label">Not working this day?</div>' +
+        '<select id="nilReason" style="font-size:16px; min-height:44px;"><option value="">Choose reason</option><option value="LEAVE">Leave</option><option value="OTHER">Other activity</option></select>' +
+        '<button type="button" onclick="nilSubmit_(\'' + result.date + '\')" style="margin-top:8px; min-height:44px;">Submit nil report</button></div>';
+    }
     html += '<div class="card">';
-    if (result.isFinalLocked) {
+    if (result.isFinalLocked || result.overallStatus === 'COMPLETE') {
       html += '  <p style="color:#2e7d32; font-weight:700;">🟢 Report already finally submitted for ' + result.date + '.</p>';
     } else if (result.canFinalSubmit) {
       html += '  <button onclick="doFinalSubmit(\'' + result.date + '\')">🔒 Final Submission</button>';
@@ -792,8 +803,20 @@
     html += '<div class="wk-spacer"></div>';
     app.innerHTML = html;
   }
+  function nilDone_(result) { alert(result.message); if (result.success) loadWorkerDashboard(); }
+  function nilSubmit_(dateStr) {
+    const reason = document.getElementById('nilReason').value;
+    if (!reason) { alert('Please choose a reason.'); return; }
+    if (!confirm('Submit a nil report for this date?')) return;
+    google.script.run.withSuccessHandler(nilDone_).withFailureHandler(function () { alert('Something went wrong.'); })
+      .submitNilReport(window.sessionToken, dateStr, reason);
+  }
+  function nilCancel_(dateStr) {
+    google.script.run.withSuccessHandler(nilDone_).withFailureHandler(function () { alert('Something went wrong.'); })
+      .cancelNilReport(window.sessionToken, dateStr);
+  }
   function doFinalSubmit(dateStr) {
-    if (!confirm('Make the final submission for this date? You will not be able to add, edit or delete entries for this date afterward.')) return;
+    if (!confirm('Make the final submission for this date? You can still correct it until it is locked.')) return;
     google.script.run
       .withSuccessHandler(function (result) { alert(result.message); if (result.success) loadWorkerDashboard(); })
       .withFailureHandler(function () { alert('Something went wrong.'); })
@@ -1007,6 +1030,14 @@
     let html = headerHtml;
     // The full area name (big), then Area + Sub Area, From / To when needed, then the editable preview
     html += '<div class="card"><div id="deAreaBanner"></div><div class="er-grid">';
+    if (result.wards) {
+      const found = editing ? areas.filter(function (a) { return a.Area_ID === editing.areaId; })[0] : null;
+      const ward = found ? String(found.Ward).trim().replace(/^0+(?=\d)/, '') : String(window.deWard_ || result.homeWard);
+      window.deAreas_ = areas;
+      html += '  <div class="er-field er-full"><label class="er-label" for="deWard">Ward where you worked</label><select id="deWard" onchange="deWardChanged_()">';
+      result.wards.forEach(function (w) { html += '<option value="' + esc_(w) + '"' + (w === ward ? ' selected' : '') + '>Ward ' + esc_(w) + '</option>'; });
+      html += '    </select></div>';
+    }
     html += '  <div class="er-field er-full"><label class="er-label" for="deArea">Select Area</label>';
     html += '    <select id="deArea" onchange="updateSubAreaPreview()">';
     areas.forEach(function (a) {
@@ -1077,6 +1108,7 @@
     }
     html += '</div>';
     app.innerHTML = wrapForm_(html);
+    if (result.wards) deFillAreas_(editing ? editing.areaId : null);
     if (editing) {
       // Show the area text exactly as it was saved (not rebuilt from the dropdowns).
       document.getElementById('deAreaPreview').value = editing.areaDisplay;
@@ -1086,6 +1118,20 @@
       updateSubAreaPreview();
     }
     updateSectionBadges_();
+  }
+  // Field Worker: the area list shows only the chosen ward.
+  function deFillAreas_(selectedId) {
+    const ward = document.getElementById('deWard').value;
+    document.getElementById('deArea').innerHTML = (window.deAreas_ || []).filter(function (a) {
+      return String(a.Ward).trim().replace(/^0+(?=\d)/, '') === ward;
+    }).map(function (a) {
+      return '<option value="' + esc_(a.Area_ID) + '"' + (a.Area_ID === selectedId ? ' selected' : '') + '>' + esc_(a.Area_Name) + '</option>';
+    }).join('');
+  }
+  function deWardChanged_() {
+    window.deWard_ = document.getElementById('deWard').value;
+    deFillAreas_(null);
+    updateSubAreaPreview();
   }
   function onEntryDateChange() {
     window.currentEntryDate = document.getElementById('deDate').value;
@@ -1882,7 +1928,7 @@
       html += '</select></div>';
     }
     html += '<div class="er-field er-full"><button type="button" class="btn btn-secondary ps-addbtn" onclick="psMasterCsv_()">⬇ Download CSV (Excel)</button></div></div></div>';
-    html += '<div class="panel"><div class="er-note" style="margin:0 0 8px;">Tap a type or a number to see its premises.</div><div class="status-table-wrap"><table class="status-table"><thead><tr><th style="position:sticky; left:0; z-index:2;">Type</th>';
+    html += '<div class="panel"><div class="er-note" style="margin:0 0 8px;">Tap a type or a number to see its premises.</div><div class="status-table-wrap"><table class="status-table pm-table"><thead><tr><th style="position:sticky; left:0; z-index:2;">Type</th>';
     r.wards.forEach(function (w) { html += '<th style="text-align:center;">' + esc_(w) + '</th>'; });
     if (!single) html += '<th style="text-align:center;">Total</th>';
     html += '</tr></thead><tbody>';
@@ -1899,7 +1945,7 @@
           (n ? ' onclick="psOpenType_(' + i + ', \'' + esc_(w) + '\')"' : '') + '>' + (n || '') + '</td>';
       });
       grand += rowTotal;
-      html += '<tr><td style="position:sticky; left:0; z-index:1; padding:8px 10px; min-width:150px; white-space:normal; font-weight:600; cursor:pointer; text-decoration:underline; background:' + bg + ';" onclick="psOpenType_(' + i + ', \'' + (single ? esc_(r.wards[0]) : '') + '\')">' + esc_(t) + '</td>' + tds +
+      html += '<tr><td style="position:sticky; left:0; z-index:1; padding:8px 10px; min-width:90px; white-space:normal; font-weight:600; cursor:pointer; text-decoration:underline; background:' + bg + ';" onclick="psOpenType_(' + i + ', \'' + (single ? esc_(r.wards[0]) : '') + '\')">' + esc_(t) + '</td>' + tds +
         (single ? '' : '<td style="padding:8px 10px; text-align:center; font-weight:700; background:' + bg + ';">' + rowTotal + '</td>') + '</tr>';
     });
     html += '<tr><td style="position:sticky; left:0; z-index:1; padding:8px 10px; font-weight:700; background:#dbeef0;">Total</td>';
@@ -2870,15 +2916,26 @@
     return '<div class="sv-kv"><span>' + labelHtml + '</span><b>' + fmtNum_(value) + '</b></div>';
   }
   // a collapsible row: title, "N values", arrow, and the lines inside
+  function svBig_(value) {
+    return '<b style="font-size:18px; margin-right:8px;">' + fmtNum_(value) + '</b>';
+  }
   function svGroup_(title, items, open) {
+    const big = items.length === 4 ? (Number(items[0][1]) || 0) + (Number(items[2][1]) || 0)
+      : items.reduce(function (s, it) { return s + (Number(it[1]) || 0); }, 0);
     let html = '<details class="sv-row"' + (open ? ' open' : '') + '><summary>' +
       '<span class="sv-who"><span class="sv-nm">' + title + '</span><span class="sv-sub">' + svCountLabel_(items.length) + '</span></span>' +
-      '<span class="sv-right"><span class="sv-arrow">▸</span></span></summary><div class="sv-body">';
+      '<span class="sv-right">' + svBig_(big) + '<span class="sv-arrow">▸</span></span></summary><div class="sv-body">';
     items.forEach(function (it) { html += svKv_(it[0], it[1]); });
     html += '</div></details>';
     return html;
   }
   // Puts the columns in groups, one group for each activity (keeps the order).
+  // Same headline number as the Malaria Inspector's screen.
+  function svMain_(g, totals) {
+    const key = mainColumnKey_({ id: g.cols[0].activityId, label: g.label }, g.cols);
+    if (key) return totals[key] || 0;
+    return g.cols.reduce(function (s, c) { return s + (Number(totals[c.key]) || 0); }, 0);
+  }
   function svGroupCols_(cols) {
     const order = [], map = {};
     cols.forEach(function (c) {
@@ -2970,7 +3027,7 @@
       const submitted = (w.status === 'COMPLETE' || w.status === 'N/A');
       const pending = !isLocked && !submitted;      // a worker who has not submitted: the row is pink
       const pillCls = isLocked ? 'lock' : (submitted ? 'ok' : 'pend');
-      const pillTxt = isLocked ? 'Locked' : (submitted ? 'Submitted' : 'Pending');
+      const pillTxt = w.nilReason ? 'Nil: ' + w.nilReason : (isLocked ? 'Locked' : (submitted ? 'Submitted' : 'Pending'));
       const mine = columns.filter(function (c) { return w.activityIds.indexOf(c.activityId) !== -1; });
       mine.forEach(function (c) { sums[c.key] = (sums[c.key] || 0) + (Number(w.values[c.key]) || 0); });
       html += '<details class="sv-row' + (pending ? ' pend' : '') + '"><summary>' +
@@ -3011,7 +3068,7 @@
     svGroupCols_(columns).forEach(function (g) {
       html += '<details class="sv-row"><summary>' +
         '<span class="sv-who"><span class="sv-nm">' + esc_(g.label || 'Other') + '</span><span class="sv-sub">' + svCountLabel_(g.cols.length) + '</span></span>' +
-        '<span class="sv-right"><span class="sv-arrow">▸</span></span></summary><div class="sv-body">';
+        '<span class="sv-right">' + svBig_(svMain_(g, r.totals)) + '<span class="sv-arrow">▸</span></span></summary><div class="sv-body">';
       g.cols.forEach(function (c) { html += svKv_(esc_(fieldDisplayName_(c.field)), r.totals[c.key]); });
       html += '</div></details>';
     });
@@ -4360,7 +4417,7 @@
 
       groups.forEach(function (g, gi) {
         var cols = columns.filter(function (c) { return c.activityId === g.id; });
-        html += '<details class="rm-group"' + (gi === 0 ? ' open' : '') + '>';
+        html += '<details class="rm-group">';
         html += groupSummaryHtml_(g, cols, r.totals);
         html += '<div class="rm-grid">';
         cols.forEach(function (c) {
@@ -5122,8 +5179,9 @@
       ['d', 'દૈનિક', c.date, c.date],
       ['w', 'સાપ્તાહિક', wFrom, wTo],
       ['m', 'માસિક', mFrom, mTo],
-      ['t', 'કુલ', yFrom, c.date]
-    ];
+      ['t', 'વાર્ષિક', yFrom, c.date]
+    ].filter(function (x) { return !c.periods || c.periods.indexOf(x[0]) !== -1; });
+    if (!defs.length) return { error: 'Please tick at least one of Daily, Weekly, Monthly or Yearly.' };
     const cols = defs.map(function (x) {
       return { id: x[0], label: x[1], from: x[2], to: x[3], dates: govDatesOf_(x[2], x[3]) };
     });
@@ -5220,6 +5278,12 @@
     h += '  <div style="font-size:13px; color:#555;">One sheet: Daily, Weekly, Monthly and Total (from 1 January up to the date).</div>';
 
 
+    h += '  <div class="label">Report columns</div><div style="display:flex; flex-wrap:wrap; gap:4px 16px;">';
+    [['d', 'Daily'], ['w', 'Weekly'], ['m', 'Monthly'], ['t', 'Yearly']].forEach(function (p) {
+      h += '<label style="display:flex; gap:8px; align-items:center; min-height:44px;"><input type="checkbox" class="gvPeriod" value="' + p[0] + '"' +
+        (!c.periods || c.periods.indexOf(p[0]) !== -1 ? ' checked' : '') + '>' + p[1] + '</label>';
+    });
+    h += '</div>';
     h += '  <div class="label">Date (Daily)</div>';
     h += '  <input type="date" id="gvDate" value="' + esc_(c.date) + '" max="' + today + '" onchange="govDateChanged_()">';
     h += '  <div class="label">Week (Monday – Sunday)</div>';
@@ -5286,6 +5350,8 @@
     c.scope = g('gvScope') || c.scope;
     c.zone = g('gvZone') || c.zone;
     c.ward = g('gvWard') || c.ward;
+    const pc = document.querySelectorAll('.gvPeriod');
+    if (pc.length) c.periods = Array.prototype.filter.call(pc, function (e) { return e.checked; }).map(function (e) { return e.value; });
     const hz = document.getElementById('gvHideZero');
     c.hideZero = !!(hz && hz.checked);
     const chks = document.querySelectorAll('.gvRowChk');
@@ -5387,7 +5453,7 @@
     const results = {};
     const forced = {};
     if (force) {
-      rg.cols.slice(0, 3).forEach(function (c) { c.dates.forEach(function (d) { forced[d] = true; }); });
+      rg.cols.filter(function (c) { return c.id !== 't'; }).forEach(function (c) { c.dates.forEach(function (d) { forced[d] = true; }); });
     }
 
 
@@ -5429,29 +5495,29 @@
       }
 
 
+      // Many days in one request: the server reads each sheet only once.
       function step() {
         if (runId !== window.govRun_) return;
-        while (active < 3 && next < total) {
-          const dt = list[next++];
-          active++;
-          google.script.run
-            .withSuccessHandler(function (r) {
-              active--; done++;
-              if (r && r.success) {
-                const w = govConv_(r.keys, r.rows);
-                results[dt] = w;
-                if (dt < liveFrom) window.govCache_[dt] = w;
-              } else {
-                failed++;
-                if (!firstMsg) firstMsg = (r && r.message) || '';
-              }
-              prog(); step();
-            })
-            .withFailureHandler(function () { active--; done++; failed++; prog(); step(); })
-            .getGovDay(window.sessionToken, dt);
-        }
-        if (done >= total && active === 0) finish();
+        if (next >= total) { finish(); return; }
+        const batch = list.slice(next, next + 31);
+        google.script.run
+          .withSuccessHandler(function (r) {
+            if (runId !== window.govRun_) return;
+            const got = r && r.success ? Object.keys(r.days) : [];
+            if (!got.length) { failed += total - next; firstMsg = (r && r.message) || ''; finish(); return; }
+            got.forEach(function (dt) {
+              const w = govConv_(r.keys, r.days[dt]);
+              results[dt] = w;
+              if (dt < liveFrom) window.govCache_[dt] = w;
+            });
+            next += got.length; done += got.length;
+            prog(); step();
+          })
+          .withFailureHandler(function () { failed += total - next; finish(); })
+          .getGovDays(window.sessionToken, batch);
       }
+
+
       if (total > 0) prog();
       step();
     }
