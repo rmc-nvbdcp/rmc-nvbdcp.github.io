@@ -169,6 +169,7 @@
     ASHA: [
       { label: 'Dashboard', action: 'loadWorkerDashboard' },
       { label: 'Enter My Report', action: 'showEnterMyReport' },
+      { label: 'Premises Survey', action: 'showCommercialPremises' },
       { label: 'Generate My Report', action: 'showGenerateMyReport' },
       { label: 'My Working Area', action: 'showMyWorkingArea' }
     ],
@@ -188,6 +189,7 @@
     VCT: [
       { label: 'Dashboard', action: 'loadWorkerDashboard' },
       { label: 'Enter My Report', action: 'showEnterMyReport' },
+      { label: 'Premises Survey', action: 'showCommercialPremises' },
       { label: 'Generate My Report', action: 'showGenerateMyReport' },
       { label: 'My Working Area', action: 'showMyWorkingArea' }
     ]
@@ -235,7 +237,7 @@
     const initials = String(user.Employee_Name || '?').trim().split(/\s+/)
       .map(function (w) { return w.charAt(0); }).slice(0, 2).join('').toUpperCase();
     document.getElementById('tbAvatar').textContent = initials;
-    buildNav(user.Role);
+    buildNav(user.Role, user);
   }
 
 
@@ -247,9 +249,13 @@
   }
 
 
-  function buildNav(role) {
+  function buildNav(role, user) {
     const nav = document.getElementById('mainnav');
-    const items = NAV_BY_ROLE_[role] || [];
+    // Workers see Premises Survey only if their Supervisor has ticked it.
+    const isWorker = ['ASHA', 'MPHW', 'FW', 'VCT'].indexOf(role) !== -1;
+    const items = (NAV_BY_ROLE_[role] || []).filter(function (item) {
+      return !isWorker || item.action !== 'showCommercialPremises' || (user && user.canPremises);
+    });
     nav.innerHTML = '';
     if (items.length < 2) {
       nav.style.display = 'none';
@@ -770,9 +776,6 @@
     if (!(window.actingFor && result.isFinalLocked)) {
       html += '  <div class="wk-addbar"><button onclick="showEnterMyReport()" style="margin-top:10px;">+ Add New Entry</button></div>';
     }
-    if (result.canUsePremises && !window.actingFor) {
-      html += '  <button onclick="showCommercialPremises()" style="background:#757575; margin-top:8px;">Commercial Premises</button>';
-    }
     html += '</div>';
     if (window.actingFor) {
       html += '<div class="card"><p style="margin:0; ' + (result.isFinalLocked ? 'color:#6a3fa0; font-weight:700;' : 'color:#475569;') + '">' +
@@ -781,6 +784,20 @@
       html += '<div class="wk-spacer"></div>';
       app.innerHTML = html;
       return;
+    }
+    const ps = result.premisesSummary;
+    if (ps) {
+      html += '<div class="card"><h3 style="margin:0 0 10px;">Premises Survey</h3>' +
+        '<div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:8px;">';
+      [['Premises visited', ps.visits], ['Notices', ps.notices], ['Defaulters', ps.defaulters], ['Penalty amount (Rs.)', ps.amount]].forEach(function (b) {
+        html += '<div style="border:1px solid #dbe3ec; border-radius:10px; padding:10px; text-align:center;">' +
+          '<div style="font-size:26px; font-weight:800; color:#0b2a4a;">' + b[1] + '</div><div class="label" style="margin:0;">' + b[0] + '</div></div>';
+      });
+      html += '</div>';
+      if (result.canUsePremises && !window.actingFor) {
+        html += '<button type="button" onclick="showCommercialPremises()" style="margin-top:10px; min-height:44px;">Open Premises Survey</button>';
+      }
+      html += '</div>';
     }
     if (result.nilReason) {
       html += '<div class="card"><p style="margin:0; font-weight:700; color:#2e7d32;">Nil: ' + esc_(result.nilReason) + '</p>';
@@ -1985,7 +2002,7 @@
         return '<div class="er-field er-full"><label class="ps-check"><input type="checkbox" id="' + id +
           '"' + (on ? ' checked' : '') + ' onchange="psPenaltyChanged_()"> <span>' + label + '</span></label></div>';
       };
-      html += chk('ppMyWard', p.myWard, h.role === 'INSPECTOR' ? 'Penalties in my wards' : 'Penalties in my ward');
+      if (['ASHA', 'MPHW', 'FW', 'VCT'].indexOf(h.role) === -1) html += chk('ppMyWard', p.myWard, h.role === 'INSPECTOR' ? 'Penalties in my wards' : 'Penalties in my ward');
       html += chk('ppByMe', p.byMe, 'Penalties done by me');
     }
     html += '</div></div><div id="ppBody"><p>Loading...</p></div>';
@@ -2887,7 +2904,7 @@
   }
   // "2 values" / "2 મૂલ્યો"
   function svCountLabel_(n) {
-    return n + ' ' + svT_('values');
+    return '';   // the "8 values" count was confusing, so it is not shown
   }
 
   // ---------- Supervisor Dashboard ----------
@@ -3032,7 +3049,7 @@
       mine.forEach(function (c) { sums[c.key] = (sums[c.key] || 0) + (Number(w.values[c.key]) || 0); });
       html += '<details class="sv-row' + (pending ? ' pend' : '') + '"><summary>' +
         '<span class="sv-who"><span class="sv-nm' + (pending ? ' red' : '') + '">' + esc_(w.name) + '</span>' +
-        '<span class="sv-sub">' + esc_(w.role) + ' · ' + svCountLabel_(mine.length) + '</span></span>' +
+        '<span class="sv-sub">' + esc_(w.role) + '</span></span>' +
         '<span class="sv-right"><span class="sv-pill ' + pillCls + '">' + pillTxt + '</span><span class="sv-arrow">▸</span></span>' +
         '</summary><div class="sv-body">';
       if (showActions) {
